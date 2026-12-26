@@ -63,6 +63,10 @@ with sync_playwright() as p:
     context = browser.new_context(viewport={"width": 1100, "height": 760})
     page = context.new_page()
     load(page)
+    page.locator("#fullscreen").click()
+    page.wait_for_function("document.fullscreenElement !== null")
+    page.locator("#fullscreen").click()
+    page.wait_for_function("document.fullscreenElement === null")
     page.screenshot(path=str(output / "start.png"))
     page.keyboard.press("Enter")
     page.wait_for_timeout(80)
@@ -86,6 +90,12 @@ with sync_playwright() as p:
     page.keyboard.up("ArrowDown")
     page.wait_for_timeout(100)
     assert not state(page)["crouch"]
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.wait_for_timeout(100)
+    assert state(page)["state"] == "pause"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    assert state(page)["state"] == "play"
     click_game(page, 914, 42)
     assert state(page)["state"] == "pause"
     click_game(page, 480, 347)
