@@ -121,7 +121,7 @@ def test_simultaneous_spawn_does_not_overlap():
 def test_separated_candidates_both_spawn():
     game = runner.reset_game(Actor)
     game.update(obstacle_timer=1, gift_timer=1)
-    runner.update_spawns(game, Actor, lambda: Actor(y=350))
+    runner.update_spawns(game, Actor, lambda: Actor(x=1120, y=350))
     assert len(game["obstacles"]) == len(game["gifts"]) == 1
 
 
@@ -178,6 +178,7 @@ def install_modules(monkeypatch, components):
 
 
 def test_public_helpers_use_team_modules(monkeypatch, components):
+    components.Gift = lambda: Actor(x=1120, y=350)
     install_modules(monkeypatch, components)
     loaded = runner.load_components()
     assert loaded.WIDTH == 960
@@ -208,7 +209,7 @@ def test_invalid_settings(monkeypatch, components, value):
 def test_invalid_callable(monkeypatch, components):
     install_modules(monkeypatch, components)
     sys.modules["player"].Player = None
-    with pytest.raises(RuntimeError, match="Player must be callable"):
+    with pytest.raises(TypeError, match="Player must be callable"):
         runner.load_components()
 
 

@@ -4,3 +4,8 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+record.json
+record.tmp
+build/
+.vercel/
+test-artifacts/

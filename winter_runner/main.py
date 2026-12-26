@@ -1,21 +1,24 @@
-"""Winter Runner's frame-based game loop and integration entry point.
-
-Run ``python winter_runner/main.py`` from the repository root. Component
-signatures follow README.md; their implementation belongs to other teammates.
-"""
-
+import asyncio
 import importlib
 import random
 import sys
 from types import SimpleNamespace
-import pygame
 
-OBSTACLE_INTERVAL = (90, 150)
-GIFT_INTERVAL = (45, 100)
+import pygame
+from settings import (
+    GAME_SPEED,
+    GIFT_INTERVAL,
+    MAX_GAME_SPEED,
+    MIN_GIFT_OBSTACLE_GAP,
+    MIN_OBSTACLE_GAP,
+    OBSTACLE_INTERVAL,
+    TARGET_GIFTS,
+    TITLE,
+)
+from storage import load_record, save_record
 
 
 def load_components():
-    """Check every teammate's exports before opening a window."""
     required = {
         "settings": ("WIDTH", "HEIGHT", "FPS"),
         "player": ("Player",),
@@ -23,8 +26,7 @@ def load_components():
         "collisions": ("check_collision", "collect_gifts"),
         "ui": ("draw_score", "draw_start_screen", "draw_game_over"),
     }
-    exports = {}
-    missing = []
+    exports, missing = {}, []
     for module_name, names in required.items():
         module = importlib.import_module(module_name)
         for name in names:
@@ -32,20 +34,40 @@ def load_components():
                 missing.append(f"{module_name}.{name}")
             else:
                 exports[name] = getattr(module, name)
+        if module_name == "ui":
+            for name in (
+                "draw_hud",
+                "draw_pause",
+                "draw_win",
+                "PAUSE_RECT",
+                "JUMP_RECT",
+                "CROUCH_RECT",
+            ):
+                if hasattr(module, name):
+                    exports[name] = getattr(module, name)
     if missing:
-        raise RuntimeError("Components are not implemented: " + ", ".join(missing))
+        raise RuntimeError("Missing components: " + ", ".join(missing))
     for name in ("WIDTH", "HEIGHT", "FPS"):
         value = exports[name]
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise RuntimeError(f"settings.{name} must be a positive integer")
-    for name, value in exports.items():
-        if name not in ("WIDTH", "HEIGHT", "FPS") and not callable(value):
-            raise RuntimeError(f"{name} must be callable")
+    for name in (
+        "Player",
+        "Obstacle",
+        "Gift",
+        "Background",
+        "check_collision",
+        "collect_gifts",
+        "draw_score",
+        "draw_start_screen",
+        "draw_game_over",
+    ):
+        if not callable(exports[name]):
+            raise TypeError(f"{name} must be callable")
     return SimpleNamespace(**exports)
 
 
 def reset_game(player_factory=None):
-    """Create independent state for a new run; factories also enable tests."""
     if player_factory is None:
         from player import Player
 
@@ -57,22 +79,20 @@ def reset_game(player_factory=None):
         "score": 0,
         "obstacle_timer": random.randint(*OBSTACLE_INTERVAL),
         "gift_timer": random.randint(*GIFT_INTERVAL),
+        "frames": 0,
+        "distance": 0.0,
+        "speed": GAME_SPEED,
+        "notice": 0,
     }
 
 
 def update_spawns(game, obstacle_factory=None, gift_factory=None, rng=None):
-    """Tick timers once and skip candidates overlapping existing objects.
-
-    Check both spawn directions, including when both timers expire together.
-    Rejected candidates reset their timer to avoid retrying every frame.
-    """
     if obstacle_factory is None or gift_factory is None:
         from objects import Gift, Obstacle
 
         obstacle_factory = obstacle_factory or Obstacle
         gift_factory = gift_factory or Gift
-    if rng is None:
-        rng = random
+    rng = random if rng is None else rng
     for timer, own, other, factory, interval in (
         ("obstacle_timer", "obstacles", "gifts", obstacle_factory, OBSTACLE_INTERVAL),
         ("gift_timer", "gifts", "obstacles", gift_factory, GIFT_INTERVAL),
@@ -80,29 +100,49 @@ def update_spawns(game, obstacle_factory=None, gift_factory=None, rng=None):
         game[timer] -= 1
         if game[timer] <= 0:
             candidate = factory()
-            if not any(
+            blocked = any(
                 candidate.rect.colliderect(obj.rect) for obj in game[own] + game[other]
-            ):
+            )
+            blocked |= any(
+                abs(candidate.rect.centerx - obj.rect.centerx) < MIN_GIFT_OBSTACLE_GAP
+                for obj in game[other]
+            )
+            if own == "obstacles":
+                blocked |= any(
+                    candidate.rect.left - obj.rect.right < MIN_OBSTACLE_GAP
+                    for obj in game[own]
+                )
+            if not blocked:
+                if hasattr(candidate, "speed"):
+                    candidate.speed = game.get("speed", GAME_SPEED)
                 game[own].append(candidate)
             game[timer] = rng.randint(*interval)
 
 
 def update_game(game, background, components):
-    """Advance one play frame, returning whether the player hit an obstacle."""
+    game["frames"] += 1
+    game["speed"] = min(MAX_GAME_SPEED, GAME_SPEED + game["frames"] / 1800)
+    game["distance"] += game["speed"] / 30
+    game["notice"] = max(0, game["notice"] - 1)
+    if hasattr(background, "world_speed"):
+        background.world_speed = game["speed"]
     background.update()
     game["player"].update()
     for name in ("obstacles", "gifts"):
         for obj in game[name]:
+            if hasattr(obj, "speed"):
+                obj.speed = game["speed"]
             obj.update()
-        # Keep the original list: collision code may hold a reference to it.
         game[name][:] = [obj for obj in game[name] if obj.rect.right > 0]
     update_spawns(game, components.Obstacle, components.Gift)
-    game["score"] += components.collect_gifts(game["player"], game["gifts"])
+    collected = components.collect_gifts(game["player"], game["gifts"])
+    game["score"] += collected
+    if collected:
+        game["notice"] = 40
     return components.check_collision(game["player"], game["obstacles"])
 
 
 def draw_game(screen, font, game, background, components):
-    """Render the world in a consistent back-to-front order."""
     background.draw(screen)
     for name in ("gifts", "obstacles"):
         for obj in game[name]:
@@ -111,74 +151,156 @@ def draw_game(screen, font, game, background, components):
     components.draw_score(screen, font, game["score"])
 
 
-def main():
-    """Run the start/play/game-over state machine; always release SDL."""
+class Game:
+    def __init__(self, components=None):
+        self.c = load_components() if components is None else components
+        self.best = load_record()
+        self.state = "start"
+        self.running = True
+        self.button = pygame.Rect(360, 343, 240, 60)
+        self.touches = set()
+        self.game = reset_game(self.c.Player)
+        self.background = self.c.Background()
+
+    def restart(self):
+        self.game = reset_game(self.c.Player)
+        self.background = self.c.Background()
+        self.touches.clear()
+        self.state = "play"
+
+    def toggle_pause(self):
+        if self.state in ("play", "pause"):
+            self.state = "pause" if self.state == "play" else "play"
+            self.touches.clear()
+
+    def _press(self, position, pointer):
+        if self.state in ("start", "game_over", "win", "pause"):
+            if self.button.collidepoint(position):
+                if self.state == "pause":
+                    self.toggle_pause()
+                else:
+                    self.restart()
+            return
+        pause = getattr(self.c, "PAUSE_RECT", pygame.Rect(890, 20, 48, 44))
+        duck = getattr(self.c, "CROUCH_RECT", pygame.Rect(22, 460, 138, 58))
+        if pause.collidepoint(position):
+            self.toggle_pause()
+        elif duck.collidepoint(position):
+            self.touches.add(pointer)
+        else:
+            self.game["player"].jump()
+
+    def handle_event(self, event):
+        if event.type == pygame.QUIT:
+            self.running = False
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                if sys.platform == "emscripten":
+                    self.toggle_pause()
+                else:
+                    self.running = False
+            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                if self.state in ("start", "game_over", "win"):
+                    self.restart()
+                elif self.state == "pause":
+                    self.toggle_pause()
+            elif event.key == pygame.K_p:
+                self.toggle_pause()
+            elif (
+                event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w)
+                and self.state == "play"
+            ):
+                self.game["player"].jump()
+        elif event.type == pygame.WINDOWFOCUSLOST:
+            if self.state == "play":
+                self.state = "pause"
+            self.touches.clear()
+        elif event.type == pygame.FINGERDOWN:
+            self._press(
+                (event.x * self.c.WIDTH, event.y * self.c.HEIGHT), event.finger_id
+            )
+        elif event.type == pygame.FINGERUP:
+            self.touches.discard(event.finger_id)
+        elif (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.button == 1
+            and not getattr(event, "touch", False)
+        ):
+            self._press(event.pos, "mouse")
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self.touches.discard("mouse")
+
+    def update(self):
+        if self.state != "play":
+            return
+        crouch = getattr(self.game["player"], "crouch", None)
+        if callable(crouch):
+            keys = pygame.key.get_pressed()
+            crouch(bool(self.touches or keys[pygame.K_DOWN] or keys[pygame.K_s]))
+        hit = update_game(self.game, self.background, self.c)
+        if hit:
+            self.state = "game_over"
+            self.game["player"].dead = True
+        elif self.game["score"] >= TARGET_GIFTS:
+            self.state = "win"
+        if self.game["score"] > self.best:
+            self.best = self.game["score"]
+            save_record(self.best)
+
+    def draw(self, screen, font):
+        self.background.draw(screen)
+        for name in ("gifts", "obstacles"):
+            for obj in self.game[name]:
+                obj.draw(screen)
+        self.game["player"].draw(screen)
+        hud = getattr(self.c, "draw_hud", None)
+        if hud and self.state != "start":
+            hud(screen, font, self.game, self.best)
+        else:
+            self.c.draw_score(screen, font, self.game["score"])
+        if self.state == "start":
+            self.c.draw_start_screen(screen, font, self.button)
+        elif self.state == "game_over":
+            self.c.draw_game_over(screen, font, self.game["score"], self.button)
+        elif self.state == "pause":
+            draw = getattr(self.c, "draw_pause", None)
+            if draw:
+                draw(screen, font, self.button)
+        elif self.state == "win":
+            draw = getattr(self.c, "draw_win", None)
+            if draw:
+                draw(screen, font, self.game["score"], self.button)
+
+
+async def async_main():
     components = load_components()
     try:
         pygame.init()
         screen = pygame.display.set_mode((components.WIDTH, components.HEIGHT))
-        pygame.display.set_caption("Winter Runner")
-        clock = pygame.time.Clock()
+        pygame.display.set_caption(TITLE)
         font = pygame.font.Font(None, 36)
-        button_rect = pygame.Rect(0, 0, 240, 60)
-        button_rect.center = (components.WIDTH // 2, components.HEIGHT * 2 // 3)
-        background = components.Background()
-        game = reset_game(components.Player)
-        state = "start"
-        running = True
-
-        while running:
+        clock = pygame.time.Clock()
+        app = Game(components)
+        while app.running:
             for event in pygame.event.get():
-                if event.type == pygame.QUIT or (
-                    event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
-                ):
-                    running = False
+                app.handle_event(event)
+                if not app.running:
                     break
-                activate = (
-                    event.type == pygame.MOUSEBUTTONDOWN
-                    and event.button == 1
-                    and button_rect.collidepoint(event.pos)
-                ) or (
-                    event.type == pygame.KEYDOWN
-                    and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
-                )
-                if state in ("start", "game_over") and activate:
-                    game = reset_game(components.Player)
-                    background = components.Background()
-                    state = "play"
-                elif (
-                    state == "play"
-                    and event.type == pygame.KEYDOWN
-                    and event.key == pygame.K_SPACE
-                ):
-                    game["player"].jump()
-
-            if not running:
+            if not app.running:
                 break
-            if state == "play":
-                # Crouch is optional in the agreed Player interface.
-                crouch = getattr(game["player"], "crouch", None)
-                if callable(crouch):
-                    keys = pygame.key.get_pressed()
-                    crouch(bool(keys[pygame.K_DOWN] or keys[pygame.K_s]))
-                if update_game(game, background, components):
-                    state = "game_over"
-
-            draw_game(screen, font, game, background, components)
-            if state == "start":
-                components.draw_start_screen(screen, font, button_rect)
-            elif state == "game_over":
-                components.draw_game_over(screen, font, game["score"], button_rect)
+            app.update()
+            app.draw(screen, font)
             pygame.display.flip()
             clock.tick(components.FPS)
+            await asyncio.sleep(0)
         return 0
     finally:
         pygame.quit()
 
 
+def main():
+    return asyncio.run(async_main())
+
+
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except (ImportError, RuntimeError) as exc:
-        print(f"Winter Runner could not start: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    asyncio.run(async_main())

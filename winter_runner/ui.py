@@ -1,150 +1,131 @@
-"""Winter Runner UI drawing and resilient image loading helpers."""
-
-from pathlib import Path
-import warnings
-
 import pygame
+from assets import SPRITES, interface_image, load_image, player_frame
+from settings import ACCENT, HEIGHT, INK, MUTED, PANEL, TARGET_GIFTS, WIDTH
 
-try:
-    import settings
-except ImportError:  # Keep this module usable in isolated UI tests.
-    settings = None
-
-
-_PROJECT_DIR = Path(__file__).resolve().parent
-_WARNED_IMAGES = set()
+PAUSE_RECT = pygame.Rect(WIDTH - 70, 20, 48, 44)
+JUMP_RECT = pygame.Rect(WIDTH - 160, HEIGHT - 80, 138, 58)
+CROUCH_RECT = pygame.Rect(22, HEIGHT - 80, 138, 58)
 
 
-def _setting(name, default):
-    return getattr(settings, name, default) if settings is not None else default
-
-
-def _resolve_image_path(path):
-    path = Path(path)
-    if path.is_absolute():
-        return path
-    # Resolve relative to this module, not the process's current directory.
-    return _PROJECT_DIR / path
-
-
-def _placeholder(size, path):
-    """Make a safe, transparent placeholder when an image is unavailable."""
-    width, height = size
-    width, height = max(1, int(width)), max(1, int(height))
-    surface = pygame.Surface((width, height), pygame.SRCALPHA)
-    key = str(path).lower()
-    if "background" in key:
-        surface.fill((187, 220, 241))
-        pygame.draw.circle(surface, (242, 249, 255), (width // 5, height // 4), max(3, height // 12))
-        pygame.draw.polygon(surface, (220, 238, 250), [(0, height), (width // 2, height // 3), (width, height)])
-    elif "gift" in key or "collect" in key:
-        pygame.draw.rect(surface, (205, 55, 75), surface.get_rect().inflate(-2, -2), border_radius=max(2, width // 10))
-        pygame.draw.rect(surface, (255, 218, 100), (width // 2 - max(1, width // 14), 1, max(2, width // 7), height - 2))
-        pygame.draw.rect(surface, (255, 218, 100), (1, height // 2 - max(1, height // 14), width - 2, max(2, height // 7)))
-    elif "character" in key or "player" in key:
-        pygame.draw.circle(surface, (75, 151, 196), (width // 2, height // 3), max(3, min(width, height) // 5))
-        pygame.draw.rect(surface, (75, 151, 196), (width // 4, height // 2, width // 2, max(2, height // 2 - 1)), border_radius=max(2, width // 8))
-    else:
-        pygame.draw.rect(surface, (110, 157, 184), surface.get_rect().inflate(-2, -2), border_radius=max(2, min(width, height) // 10))
-        pygame.draw.line(surface, (255, 255, 255), (2, height - 3), (width - 3, 2), max(1, min(width, height) // 12))
-    return surface
-
-
-def load_image(path, size):
-    """Load and scale an image, returning a placeholder instead of failing.
-
-    Relative paths are anchored at the project directory. Missing, damaged,
-    unsupported, or unconvertible images are reported once and replaced with a
-    transparent Pygame placeholder of the requested size.
-    """
-    if size is None or len(size) != 2:
-        raise ValueError("size must be a (width, height) pair")
-    target_size = (max(1, int(size[0])), max(1, int(size[1])))
-    resolved = _resolve_image_path(path)
-    try:
-        image = pygame.image.load(str(resolved))
-        if pygame.display.get_init() and pygame.display.get_surface() is not None:
-            image = image.convert_alpha()
-        else:
-            image = image.copy()
-        if image.get_size() != target_size:
-            image = pygame.transform.smoothscale(image, target_size)
-        return image
-    except (OSError, pygame.error, ValueError) as exc:
-        warning_key = str(resolved)
-        if warning_key not in _WARNED_IMAGES:
-            warnings.warn(f"Could not load image '{resolved}': {exc}. Using a placeholder.", RuntimeWarning, stacklevel=2)
-            _WARNED_IMAGES.add(warning_key)
-        return _placeholder(target_size, resolved)
-
-
-def _as_rect(rect):
-    return rect.copy() if isinstance(rect, pygame.Rect) else pygame.Rect(rect)
-
-
-def _draw_centered_text(screen, font, text, center, color):
-    rendered = font.render(str(text), True, color)
+def text(screen, value, size, center, color=INK):
+    font = pygame.font.Font(None, size)
+    rendered = font.render(str(value), True, color)
     screen.blit(rendered, rendered.get_rect(center=center))
 
 
-def _draw_winter_backdrop(screen):
-    width, height = screen.get_size()
-    sky = _setting("BLUE", (172, 214, 239))
-    screen.fill(sky)
-    # Snowy hills and a ground strip make both menus feel part of the game.
-    pygame.draw.polygon(screen, (214, 236, 249), [(0, int(height * .68)), (int(width * .2), int(height * .40)), (int(width * .42), int(height * .68))])
-    pygame.draw.polygon(screen, (231, 244, 252), [(int(width * .25), int(height * .68)), (int(width * .57), int(height * .32)), (int(width * .88), int(height * .68))])
-    ground_y = int(height * .78)
-    pygame.draw.rect(screen, (245, 250, 253), (0, ground_y, width, height - ground_y))
-    pygame.draw.line(screen, (174, 207, 224), (0, ground_y), (width, ground_y), 2)
-    # Deterministic snow dots keep screens visually lively without random flicker.
-    for index in range(18):
-        x = (index * 97 + 31) % max(1, width)
-        y = (index * 53 + 24) % max(1, ground_y)
-        pygame.draw.circle(screen, (245, 251, 255), (x, y), 2 if index % 3 else 3)
+def panel(screen, rect, alpha=230):
+    layer = pygame.Surface(rect.size, pygame.SRCALPHA)
+    pygame.draw.rect(layer, (*PANEL, alpha), layer.get_rect(), border_radius=22)
+    pygame.draw.rect(layer, (107, 91, 152, 180), layer.get_rect(), 1, border_radius=22)
+    screen.blit(layer, rect)
 
 
-def draw_button(screen, font, text, rect):
-    """Draw a high contrast rounded button with centered text."""
-    button = _as_rect(rect)
-    pygame.draw.rect(screen, (31, 91, 126), button.move(0, 4), border_radius=12)
-    pygame.draw.rect(screen, (69, 151, 190), button, border_radius=12)
-    pygame.draw.rect(screen, (180, 226, 244), button, width=2, border_radius=12)
-    _draw_centered_text(screen, font, text, button.center, (255, 255, 255))
+def draw_button(screen, font, label, rect):
+    pygame.draw.rect(screen, (21, 86, 100), rect.move(0, 4), border_radius=12)
+    pygame.draw.rect(screen, ACCENT, rect, border_radius=12)
+    text(screen, label, 30, rect.center, (24, 40, 66))
+
+
+def _veil(screen):
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay.fill((18, 16, 45, 140))
+    screen.blit(overlay, (0, 0))
 
 
 def draw_score(screen, font, score):
-    """Draw the gift counter in the upper-right corner."""
-    width, _ = screen.get_size()
-    label = font.render(str(max(0, int(score))), True, (31, 65, 82))
-    box = pygame.Rect(0, 0, label.get_width() + 60, max(40, label.get_height() + 18))
-    box.topright = (width - 18, 16)
-    pygame.draw.rect(screen, (246, 251, 254), box, border_radius=12)
-    pygame.draw.rect(screen, (117, 174, 199), box, width=2, border_radius=12)
-    icon_center = (box.left + 21, box.centery)
-    pygame.draw.rect(screen, (205, 55, 75), (icon_center[0] - 9, icon_center[1] - 9, 18, 18), border_radius=3)
-    pygame.draw.rect(screen, (255, 220, 104), (icon_center[0] - 2, icon_center[1] - 9, 4, 18))
-    pygame.draw.rect(screen, (255, 220, 104), (icon_center[0] - 9, icon_center[1] - 2, 18, 4))
-    screen.blit(label, label.get_rect(midleft=(box.left + 39, box.centery)))
+    panel(screen, pygame.Rect(20, 20, 165, 48))
+    gift = load_image(str(SPRITES / "collectable" / "padark1.png"), (30, 27), trim=True)
+    screen.blit(gift, (34, 30))
+    text(screen, f"{score} / {TARGET_GIFTS}", 28, (116, 45))
+
+
+def draw_hud(screen, font, game, best):
+    draw_score(screen, font, game["score"])
+    text(screen, "SAVE SANTA", 27, (WIDTH // 2, 34))
+    text(
+        screen,
+        f"BEST {best}    |    {int(game['distance'])} m",
+        22,
+        (WIDTH // 2, 58),
+        MUTED,
+    )
+    panel(screen, PAUSE_RECT)
+    image = interface_image(0, (28, 28))
+    screen.blit(image, image.get_rect(center=PAUSE_RECT.center))
+    progress = min(1, game["score"] / TARGET_GIFTS)
+    pygame.draw.rect(screen, (67, 58, 103), (20, 76, 165, 4), border_radius=2)
+    if progress:
+        pygame.draw.rect(
+            screen, ACCENT, (20, 76, round(165 * progress), 4), border_radius=2
+        )
+    for rect, label in ((CROUCH_RECT, "DUCK"), (JUMP_RECT, "JUMP")):
+        panel(screen, rect, 180)
+        text(screen, label, 22, rect.center)
+    text(screen, "DOWN / S", 17, (CROUCH_RECT.centerx, HEIGHT - 12), MUTED)
+    text(screen, "SPACE / UP", 17, (JUMP_RECT.centerx, HEIGHT - 12), MUTED)
+    notice = game.get("notice", 0)
+    if notice > 0:
+        text(
+            screen,
+            "+1 GIFT",
+            28,
+            (game["player"].rect.centerx + 50, 290 - (40 - notice)),
+            ACCENT,
+        )
 
 
 def draw_start_screen(screen, font, button_rect):
-    """Draw the Winter Runner title screen and Start button."""
-    _draw_winter_backdrop(screen)
-    width, height = screen.get_size()
-    title_font = pygame.font.Font(None, max(48, min(88, width // 10)))
-    subtitle_font = pygame.font.Font(None, max(24, min(36, width // 22)))
-    _draw_centered_text(screen, title_font, "Winter Runner", (width // 2, int(height * .28)), (31, 76, 105))
-    _draw_centered_text(screen, subtitle_font, "Jump over obstacles and collect gifts!", (width // 2, int(height * .42)), (49, 91, 114))
-    draw_button(screen, font, "Start", button_rect)
+    _veil(screen)
+    panel(screen, pygame.Rect(235, 72, 490, 370))
+    text(screen, "A LITTLE SNOWMAN. A BIG MISSION.", 22, (480, 112), ACCENT)
+    text(screen, "SAVE SANTA", 76, (480, 172))
+    text(screen, "Recover 12 lost gifts and save Christmas.", 25, (480, 222), MUTED)
+    text(screen, "Jump over ice. Duck under flying robots.", 23, (480, 255), MUTED)
+    hero = player_frame(4, (80, 80))
+    screen.blit(hero, hero.get_rect(center=(480, 300)))
+    button_rect.size = (230, 86)
+    button_rect.center = (480, 373)
+    start = interface_image(2, button_rect.size)
+    screen.blit(start, button_rect)
+    text(screen, "ENTER TO START     /     P TO PAUSE", 19, (480, 511), MUTED)
 
 
 def draw_game_over(screen, font, score, button_rect):
-    """Draw the game over screen, final gift count, and Restart button."""
-    _draw_winter_backdrop(screen)
-    width, height = screen.get_size()
-    title_font = pygame.font.Font(None, max(52, min(92, width // 9)))
-    info_font = pygame.font.Font(None, max(27, min(40, width // 20)))
-    _draw_centered_text(screen, title_font, "Game Over", (width // 2, int(height * .27)), (137, 54, 66))
-    _draw_centered_text(screen, info_font, f"Gifts collected: {max(0, int(score))}", (width // 2, int(height * .43)), (49, 91, 114))
-    draw_button(screen, font, "Restart", button_rect)
+    button_rect.size = (240, 60)
+    _veil(screen)
+    panel(screen, pygame.Rect(245, 98, 470, 340))
+    text(screen, "ONE MORE TRY?", 55, (480, 157))
+    text(screen, "Santa is still counting on you.", 25, (480, 209), MUTED)
+    text(screen, f"{score} / {TARGET_GIFTS} GIFTS RECOVERED", 29, (480, 261), ACCENT)
+    hero = player_frame(1, (72, 72))
+    screen.blit(hero, hero.get_rect(center=(480, 310)))
+    button_rect.center = (480, 382)
+    draw_button(screen, font, "TRY AGAIN", button_rect)
+    text(screen, "ENTER TO RESTART", 19, (480, 474), MUTED)
+
+
+def draw_pause(screen, font, button_rect):
+    button_rect.size = (240, 60)
+    _veil(screen)
+    panel(screen, pygame.Rect(275, 139, 410, 260))
+    image = interface_image(1, (204, 96))
+    screen.blit(image, image.get_rect(center=(480, 205)))
+    text(screen, "Take a breath. The snow can wait.", 23, (480, 285), MUTED)
+    button_rect.center = (480, 347)
+    draw_button(screen, font, "CONTINUE", button_rect)
+
+
+def draw_win(screen, font, score, button_rect):
+    button_rect.size = (240, 60)
+    _veil(screen)
+    panel(screen, pygame.Rect(230, 86, 500, 355))
+    text(screen, "CHRISTMAS SAVED!", 53, (480, 150), ACCENT)
+    text(screen, "All 12 gifts are back. Santa can take off!", 25, (480, 207))
+    for index in range(3):
+        gift = load_image(
+            str(SPRITES / "collectable" / f"padark{index + 1}.png"), (55, 47), trim=True
+        )
+        screen.blit(gift, gift.get_rect(center=(400 + index * 80, 276)))
+    text(screen, "Thanks for being Santa's little hero.", 24, (480, 327), MUTED)
+    button_rect.center = (480, 388)
+    draw_button(screen, font, "PLAY AGAIN", button_rect)

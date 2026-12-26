@@ -1,23 +1,25 @@
-"""Общие настройки Winter Runner без зависимости от Pygame.
-
-Игра использует update() без dt: скорости заданы в пикселях за кадр,
-гравитация — в пикселях за кадр в квадрате при FPS = 60.
-Координата Y растёт вниз; низ персонажа и препятствий стоит на GROUND_Y.
-"""
-
+TITLE = "Save Santa"
 WIDTH = 960
 HEIGHT = 540
 FPS = 60
-
-GROUND_Y = 460
+GROUND_Y = 434
 GRAVITY = 0.8
 JUMP_SPEED = -15
 GAME_SPEED = 6
-BG_SPEED = 2
-
-# RGB-цвета для прямоугольников до подключения спрайтов.
+MAX_GAME_SPEED = 9
+BG_SPEED = 1.2
+TARGET_GIFTS = 12
+OBSTACLE_INTERVAL = (100, 150)
+GIFT_INTERVAL = (48, 78)
+MIN_OBSTACLE_GAP = 420
+MIN_GIFT_OBSTACLE_GAP = 100
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 BLUE = (0, 0, 255)
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
+SKY = (31, 30, 66)
+INK = (240, 239, 255)
+MUTED = (180, 177, 211)
+ACCENT = (75, 226, 211)
+PANEL = (38, 36, 77)
