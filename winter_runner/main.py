@@ -8,10 +8,8 @@ import importlib
 import random
 import sys
 from types import SimpleNamespace
-
 import pygame
 
-# Timers count simulation frames, matching the no-argument update() contract.
 OBSTACLE_INTERVAL = (90, 150)
 GIFT_INTERVAL = (45, 100)
 
