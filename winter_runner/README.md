@@ -23,8 +23,9 @@
 
 ## Готовая часть main.py
 
-`main.py` реализует игровой цикл по интерфейсам выше. Остальные модули пока
-содержат заготовки: до их реализации обычный запуск выдаёт список недостающих
+`main.py` реализует игровой цикл по интерфейсам выше. `settings.py` содержит
+общие настройки. Модули player, objects, collisions и ui пока содержат
+заготовки: до их реализации обычный запуск выдаёт список недостающих
 компонентов и завершает работу с кодом 1. Тестовые реализации находятся только
 в тестах и не подменяют код участников в игре.
 
@@ -60,8 +61,8 @@ update() вызывается один раз за кадр только во в
 ```sh
 python -m pip install -r requirements-dev.txt
 python -m pytest -q
-python -m ruff check winter_runner/main.py tests/test_main.py
-python -m ruff format --check winter_runner/main.py tests/test_main.py
+python -m ruff check winter_runner/main.py winter_runner/settings.py tests/test_main.py
+python -m ruff format --check winter_runner/main.py winter_runner/settings.py tests/test_main.py
 python -m compileall -q winter_runner tests
 ```
 
@@ -71,3 +72,15 @@ python -m compileall -q winter_runner tests
 и исключениях. Отдельная проверка прогоняет 20 000 кадров появления и удаления
 объектов. После объединения нужны повторные проверки с реальными модулями и
 ручная проверка графики и игровой сложности.
+
+## Общие настройки settings.py
+
+Окно — 960 × 540, частота — 60 кадров/с, поверхность земли — GROUND_Y = 460.
+Скорость объектов — 6 пикселей/кадр, фона — 2 пикселя/кадр. Гравитация —
+0.8 пикселя/кадр², начальная скорость прыжка — −15 пикселей/кадр.
+При схеме «сначала гравитация, затем движение» прыжок длится примерно
+37 кадров и поднимает персонажа примерно на 133 пикселя. Это ориентир
+для достижимой высоты подарков; окончательный подбор зависит от Player.
+
+Цвета WHITE, BLACK, BLUE, RED, GREEN заданы RGB-кортежами. Модуль можно
+импортировать без установки Pygame: `from settings import *`.

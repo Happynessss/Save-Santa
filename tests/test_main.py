@@ -329,3 +329,19 @@ def test_long_run_keeps_object_lists_bounded(components):
             for o in game["obstacles"]
             for g in game["gifts"]
         )
+
+
+def test_real_settings_with_main_window(monkeypatch, components):
+    settings_spec = importlib.util.spec_from_file_location(
+        "runner_settings", SOURCE / "settings.py"
+    )
+    settings = importlib.util.module_from_spec(settings_spec)
+    settings_spec.loader.exec_module(settings)
+    install_modules(monkeypatch, components)
+    monkeypatch.setitem(sys.modules, "settings", settings)
+    loaded = runner.load_components()
+    sizes = []
+    loaded.draw_score = lambda screen, font, score: sizes.append(screen.get_size())
+    run_frames(monkeypatch, loaded, [[], [pygame.event.Event(pygame.QUIT)]])
+    assert sizes == [(settings.WIDTH, settings.HEIGHT)]
+    assert not pygame.get_init()
